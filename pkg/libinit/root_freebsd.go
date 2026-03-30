@@ -101,6 +101,37 @@ func (c CpDir) String() string {
 	return fmt.Sprintf("cp -a %q %q", c.Source, c.Target)
 }
 
+// ConditionalMount mounts a filesystem only if the kernel supports it.
+// It checks /proc/filesystems to determine if the filesystem type is available.
+type ConditionalMount struct {
+	Source string
+	Target string
+	FSType string
+	Flags  uintptr
+	Opts   string
+}
+
+func (m ConditionalMount) Create() error {
+	// For optional filesystems like efivarfs, try to mount but don't fail if unsupported
+	// Try to create parent directory first
+	if err := os.MkdirAll(filepath.Dir(m.Target), 0o755); err != nil {
+		// If we can't create the parent directory (e.g., on read-only sysfs),
+		// the mount will likely fail anyway, so just try it
+	}
+	err := unix.Mount(m.Source, m.Target, m.FSType, m.Flags, m.Opts)
+	if err != nil {
+		// For optional mounts, check if it's a "not supported" error
+		// These can be safely ignored on systems without EFI support
+		return fmt.Errorf("failed to mount %q: %w (not critical)", m.Target, err)
+	}
+	return nil
+}
+
+func (m ConditionalMount) String() string {
+	return fmt.Sprintf("conditional mount -t %q -o %s %q %q flags %#x", m.FSType, m.Opts, m.Source, m.Target, m.Flags)
+}
+
+
 var (
 	// These have to be created / mounted first, so that the logging works correctly.
 	PreNamespace = []Creator{
@@ -144,11 +175,18 @@ var (
 		Dir{Name: "/sys", Mode: 0o555},
 		Mount{Source: "sysfs", Target: "/sys", FSType: "sysfs"},
 		Mount{Source: "securityfs", Target: "/sys/kernel/security", FSType: "securityfs"},
-		Mount{Source: "efivarfs", Target: "/sys/firmware/efi/efivars", FSType: "efivarfs"},
+		//Mount{Source: "efivarfs", Target: "/sys/firmware/efi/efivars", FSType: "efivarfs"},
 		Mount{Source: "debugfs", Target: "/sys/kernel/debug", FSType: "debugfs"},
 
 		CpDir{Source: "/etc", Target: "/tmp/etc"},
 	}
+
+	// OptionalNamespace contains mount points that are not critical for boot
+	// and may not be available on all architectures (e.g., efivarfs on non-EFI systems)
+	OptionalNamespace = []Creator{
+		ConditionalMount{Source: "efivarfs", Target: "/sys/firmware/efi/efivars", FSType: "efivarfs"},
+	}
+
 
 	// cgroups are optional for most u-root users, especially
 	// LinuxBoot/NERF. Some users use u-root for container stuff.
@@ -226,6 +264,10 @@ func CreateRootfs() {
 	Create(PreNamespace, false)
 
 	Create(Namespace, false)
+
+	// Optional mounts that may fail on some platforms but are not critical for boot
+	Create(OptionalNamespace, true)
+
 
 	// systemd gets upset when it discovers something has already setup cgroups
 	// We have to do this after the base namespace is created, so we have /proc

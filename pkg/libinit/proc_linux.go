@@ -9,7 +9,8 @@ import (
 	"log"
 	"os"
 	"os/exec"
-
+	"path/filepath"
+	
 	"golang.org/x/sys/unix"
 )
 
@@ -57,6 +58,18 @@ func WithMultiTTY(mtty bool, openFn func([]string) ([]io.Writer, error), ttyName
 				return
 			}
 
+			// Keep stdin, stdout, and stderr on a real TTY.
+			// Passing io.MultiWriter to exec.Cmd causes the child's stdout/stderr to be pipes,
+			// which breaks interactive applications (like shells, bubbline, etc.) that expect
+			// a real terminal to configure terminal attributes.
+			if f, ok := ww[0].(*os.File); ok {
+				c.Stdin = f
+				c.Stdout = f
+				c.Stderr = f
+				return
+			}
+
+
 			c.Stdout = io.MultiWriter(ww...)
 			c.Stderr = io.MultiWriter(ww...)
 		}
@@ -84,6 +97,37 @@ func linuxDefault(c *exec.Cmd) {
 	}
 }
 
+// normalizeCommandPath walks the symlink chain for cmd.Path and sets args[0]
+// to the correct bb-mode applet name (the last symlink before the real binary).
+//
+// Example chain: /bin/defaultsh → /bbin/gosh → /bbin/bb (real binary)
+//   - cmd.Path  = /bbin/bb  (the real executable)
+//   - args[0]   = "gosh"    (the applet name bb dispatches on)
+func normalizeCommandPath(cmd *exec.Cmd) {
+	current := cmd.Path
+	prev := current
+	for i := 0; i < 10; i++ { // limit hops to prevent infinite loops
+		target, err := os.Readlink(current)
+		if err != nil {
+			break // current is the real file (not a symlink)
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(current), target)
+		}
+		target = filepath.Clean(target)
+		prev = current
+		current = target
+	}
+	if prev == cmd.Path && current == cmd.Path {
+		return // not a symlink at all
+	}
+	cmd.Path = current
+	if len(cmd.Args) > 0 {
+		cmd.Args[0] = filepath.Base(prev)
+	}
+}
+
+
 // FIX ME: make it not linux-specific
 // RunCommands runs commands in sequence.
 //
@@ -93,6 +137,7 @@ func linuxDefault(c *exec.Cmd) {
 func RunCommands(debug func(string, ...any), commands ...*exec.Cmd) int {
 	var cmdCount int
 	for _, cmd := range commands {
+		normalizeCommandPath(cmd)
 		if _, err := os.Stat(cmd.Path); os.IsNotExist(err) {
 			debug("%v", err)
 			continue
