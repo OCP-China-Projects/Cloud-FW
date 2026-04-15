@@ -1,93 +1,199 @@
-# coreboot-qemu
+coreboot README
+===============
+
+coreboot is a Free Software project aimed at replacing the proprietary
+firmware (BIOS/UEFI) found in most computers. coreboot performs the
+required hardware initialization to configure the system, then passes
+control to a different executable, referred to in coreboot as the
+payload. Most often, the primary function of the payload is to boot the
+operating system (OS).
+
+With the separation of hardware initialization and later boot logic,
+coreboot is perfect for a wide variety of situations. It can be used
+for specialized applications that run directly in the firmware, running
+operating systems from flash, loading custom bootloaders, or
+implementing firmware standards, like PC BIOS services or UEFI. This
+flexibility allows coreboot systems to include only the features
+necessary in the target application, reducing the amount of code and
+flash space required.
+
+
+Source code
+-----------
+
+All source code for coreboot is stored in git. It is downloaded with
+the command:
+
+`git clone https://review.coreboot.org/coreboot.git`.
+
+Code reviews are done in [the project's Gerrit
+instance](https://review.coreboot.org/).
+
+The code may be browsed via [coreboot's Gitiles
+instance](https://review.coreboot.org/plugins/gitiles/coreboot/+/HEAD).
+
+The coreboot project also maintains a
+[mirror](https://github.com/coreboot/coreboot) of the project on github.
+This is read-only, as coreboot does not accept github pull requests,
+but allows browsing and downloading the coreboot source.
+
+Payloads
+--------
+
+After the basic initialization of the hardware has been performed, any
+desired "payload" can be started by coreboot.
+
+See <https://doc.coreboot.org/payloads.html> for a list of some of
+coreboot's supported payloads.
+
+
+Supported Hardware
+------------------
+
+The coreboot project supports a wide range of architectures, chipsets,
+devices, and mainboards. While not all of these are documented, you can
+find some information in the [Architecture-specific
+documentation](https://doc.coreboot.org/arch/index.html) or the
+[SOC-specific documentation](https://doc.coreboot.org/soc/index.html).
+
+For details about the specific mainboard devices that coreboot supports,
+please consult the [Mainboard-specific
+documentation](https://doc.coreboot.org/mainboard/index.html) or the
+[Board Status](https://coreboot.org/status/board-status.html) pages.
+
+
+Releases
+--------
+
+Releases are currently done by coreboot every quarter. The
+release archives contain the entire coreboot codebase from the time of
+the release, along with any external submodules. The submodules
+containing binaries are separated from the general release archives. All
+of the packages required to build the coreboot toolchains are also kept
+at coreboot.org in case the websites change, or those specific packages
+become unavailable in the future.
+
+All releases are available on the [coreboot
+download](https://coreboot.org/downloads.html) page.
+
+Please note that the coreboot releases are best considered as snapshots
+of the codebase, and do not currently guarantee any sort of extra
+stability.
+
+Build Requirements and building coreboot
+----------------------------------------
+
+The coreboot build, associated utilities and payloads require many
+additional tools and packages to build. The actual coreboot binary is
+typically built using a coreboot-controlled toolchain to provide
+reproducibility across various platforms. It is also possible, though
+not recommended, to make it directly with your system toolchain.
+Operating systems and distributions come with an unknown variety of
+system tools and utilities installed. Because of this, it isn't
+reasonable to list all the required packages to do a build, but the
+documentation lists the requirements for a few different Linux
+distributions.
+
+To see the list of tools and libraries, along with a list of
+instructions to get started building coreboot, go to the [Starting from
+scratch](https://doc.coreboot.org/tutorial/part1.html) tutorial page.
+
+That same page goes through how to use QEMU to boot the build and see
+the output.
+
+
+Website and Mailing List
+------------------------
+
+Further details on the project, as well as links to documentation and
+more can be found on the coreboot website:
+
+  <https://www.coreboot.org>
+
+You can contact us directly on the coreboot mailing list:
+
+  <https://doc.coreboot.org/community/forums.html>
 
 
 
-## Getting started
+Copyrights and Licenses
+---------------------
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+### Uncopyrightable files
 
-## Add your files
+There are many files in the coreboot tree that we feel are not
+copyrightable due to a lack of creative content.
 
-* [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+"In order to qualify for copyright protection in the United States, a
+work must satisfy the originality requirement, which has two parts. The
+work must have “at least a modicum” of creativity, and it must be the
+independent creation of its author."
 
-```
-cd existing_repo
-git remote add origin https://gitlab.xpaas.lenovo.com/c4c_uefi/cloudfirmware/risc-v/coreboot-qemu.git
-git branch -M main
-git push -uf origin main
-```
+  <https://guides.lib.umich.edu/copyrightbasics/copyrightability>
 
-## Integrate with your tools
+Similar terms apply to other locations.
 
-* [Set up project integrations](https://gitlab.xpaas.lenovo.com/c4c_uefi/cloudfirmware/risc-v/coreboot-qemu/-/settings/integrations)
+These uncopyrightable files include:
 
-## Collaborate with your team
+- Empty files or files with only a comment explaining their existence.
+  These may be required to exist as part of the build process but are
+  not needed for the particular project.
+- Configuration files either in binary or text form. Examples would be
+  files such as .vbt files describing graphics configuration, .apcb
+  files containing configuration parameters for AMD firmware binaries,
+  and spd files as binary .spd or text \*spd\*.hex representing memory
+  chip configuration.
+- Machine-generated files containing version numbers, dates, hash
+  values or other "non-creative" content.
 
-* [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+As non-creative content, these files are in the public domain by
+default.  As such, the coreboot project excludes them from the project's
+general license even though they may be included in a final binary.
 
-## Test and Deploy
+If there are questions or concerns about this policy, please get in
+touch with the coreboot project via the mailing list.
 
-Use the built-in continuous integration in GitLab.
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+### Copyrights
 
-***
+The copyright on coreboot is owned by quite a large number of individual
+developers and companies. A list of companies and individuals with known
+copyright claims is present at the top level of the coreboot source tree
+in the 'AUTHORS' file. Please check the git history of each of the
+source files for details.
 
-# Editing this README
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+### Licenses
 
-## Suggestions for a good README
+Because of the way coreboot began, using a significant amount of source
+code from the Linux kernel, it's licensed the same way as the Linux
+Kernel, with GNU General Public License (GPL) Version 2. Individual
+files are licensed under various licenses, though all are compatible
+with GPLv2. The resulting coreboot image is licensed under the GPL,
+version 2. All source files should have an SPDX license identifier at
+the top for clarification.
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+Files under coreboot/Documentation/ are licensed under CC-BY 4.0 terms.
+As an exception, files under Documentation/ with a history older than
+2017-05-24 might be under different licenses.
 
-## Name
-Choose a self-explaining name for your project.
+Files in the coreboot/src/commonlib/bsd directory are all licensed with
+the BSD-3-clause license.  Many are also dual-licensed GPL-2.0-only or
+GPL-2.0-or-later.  These files are intended to be shared with libpayload
+or other BSD licensed projects.
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+The libpayload project contained in coreboot/payloads/libpayload may be
+licensed as BSD or GPL, depending on the code pulled in during the build
+process. All GPL source code should be excluded unless the Kconfig
+option to include it is set.
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+The Software Freedom Conservancy
+--------------------------------
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+Since 2017, coreboot has been a member of [The Software Freedom
+Conservancy](https://sfconservancy.org/), a nonprofit organization
+devoted to ethical technology and driving initiatives to make technology
+more inclusive. The conservancy acts as coreboot's fiscal sponsor and
+legal advisor.

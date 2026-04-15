@@ -1,0 +1,283 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+
+#include <boot/coreboot_tables.h>
+#include <bootmode.h>
+#include <bootsplash.h>
+#include <bootstate.h>
+#include <cbmem.h>
+#include <commonlib/bsd/cbmem_id.h>
+#include <commonlib/coreboot_tables.h>
+#include <console/console.h>
+#include <delay.h>
+#include <device/device.h>
+#include <device/i2c_simple.h>
+#include <ec/google/chromeec/ec.h>
+#include <gpio.h>
+#include <halt.h>
+#include <soc/clock.h>
+#include <soc/pcie.h>
+#include <soc/qupv3_config_common.h>
+#include <soc/qupv3_i2c_common.h>
+#include <soc/qup_se_handlers_common.h>
+#include "board.h"
+#include <soc/rpmh_config.h>
+#include <soc/usb/usb.h>
+
+#define C0_RETIMER_I2C_BUS	0x03
+#define C1_RETIMER_I2C_BUS	0x07
+#define PS8820_SLAVE_ADDR	0x08
+
+#define PS8820_USB_PORT_CONN_STATUS_REG	0x00
+#define USB3_MODE_NORMAL_VAL	0x21
+#define USB3_MODE_FLIP_VAL	0x23
+
+void mainboard_usb_typec_configure(uint8_t port_num, bool inverse_polarity)
+{
+	if (!CONFIG(MAINBOARD_HAS_PS8820_RETIMER))
+		return;
+
+	/* There are only two ports (0 and 1) */
+	if (port_num > 1) {
+		printk(BIOS_WARNING, "Invalid USB Type-C port number (%d)!\n", port_num);
+		return;
+	}
+
+	uint8_t bus = port_num ? C1_RETIMER_I2C_BUS : C0_RETIMER_I2C_BUS;
+	uint8_t mode_value = inverse_polarity ? USB3_MODE_FLIP_VAL : USB3_MODE_NORMAL_VAL;
+	i2c_writeb(bus, PS8820_SLAVE_ADDR, PS8820_USB_PORT_CONN_STATUS_REG, mode_value);
+}
+
+/*
+ * This function calls the underlying PMIC/EC function only once during the
+ * first execution and caches the result for all subsequent calls.
+ */
+static enum boot_mode_t get_boot_mode(void)
+{
+	static bool initialized = false;
+	static enum boot_mode_t boot_mode = LB_BOOT_MODE_NORMAL;
+	if (!initialized) {
+		enum boot_mode_t *boot_mode_ptr = cbmem_find(CBMEM_ID_BOOT_MODE);
+		if (boot_mode_ptr)
+			boot_mode = *boot_mode_ptr;
+		printk(BIOS_INFO, "Boot mode is %d\n", boot_mode);
+		initialized = true;
+	}
+	return boot_mode;
+}
+
+static bool is_low_power_boot_with_charger(void)
+{
+	bool ret = false;
+	enum boot_mode_t boot_mode = get_boot_mode();
+	if ((boot_mode == LB_BOOT_MODE_LOW_BATTERY_CHARGING) ||
+	    (boot_mode == LB_BOOT_MODE_OFFMODE_CHARGING))
+		ret = true;
+
+	return ret;
+}
+
+static void enable_usb_camera(void)
+{
+	gpio_output(GPIO_USB_CAM_RESET_L, 1);
+	gpio_output(GPIO_USB_CAM_ENABLE, 1);
+}
+
+static void setup_usb_typec(void)
+{
+	gpio_output(GPIO_USB_C1_EN_PP3300, 1);
+	mdelay(1);
+	gpio_output(GPIO_USB_C1_EN_PP1800, 1);
+	mdelay(1);
+	gpio_output(GPIO_USB_C1_EN_PP0900, 1);
+	mdelay(1);
+	gpio_output(GPIO_USB_C1_RETIMER_RESET_L, 1);
+}
+
+static void setup_audio_gpios(void)
+{
+	gpio_configure_no_egpio(GPIO_SNDW_AMP_0_ENABLE, GPIO_FUNC_GPIO,
+				GPIO_NO_PULL, GPIO_2MA, GPIO_OUTPUT);
+	gpio_set(GPIO_SNDW_AMP_0_ENABLE, 0);
+	gpio_configure_no_egpio(GPIO_SNDW_AMP_1_ENABLE, GPIO_FUNC_GPIO,
+				GPIO_NO_PULL, GPIO_2MA, GPIO_OUTPUT);
+	gpio_set(GPIO_SNDW_AMP_1_ENABLE, 0);
+	gpio_configure_no_egpio(GPIO_SNDW_0_SCL, GPIO_FUN_SNDW_0_SCL,
+		GPIO_NO_PULL, GPIO_16MA, GPIO_OUTPUT);
+	gpio_configure_no_egpio(GPIO_SNDW_0_SDA, GPIO_FUN_SNDW_0_SDA,
+		GPIO_NO_PULL, GPIO_16MA, GPIO_OUTPUT);
+}
+
+static void setup_audio(void)
+{
+	setup_audio_gpios();
+}
+
+static void setup_usb(void)
+{
+	setup_usb_typec();
+
+	if (CONFIG(MAINBOARD_HAS_CAMERA_VIA_USB))
+		enable_usb_camera();
+}
+
+static void setup_usb_late(void *unused)
+{
+	/* Skip USB initialization if boot mode is "low-battery" or "off-mode charging"*/
+	if (is_low_power_boot_with_charger())
+		return;
+
+	setup_usb_host0();
+}
+
+BOOT_STATE_INIT_ENTRY(BS_DEV_INIT, BS_ON_EXIT, setup_usb_late, NULL);
+
+void lb_add_boot_mode(struct lb_header *header)
+{
+	if (!CONFIG(EC_GOOGLE_CHROMEEC))
+		return;
+
+	struct lb_boot_mode *mode = (struct lb_boot_mode *)lb_new_record(header);
+	memset(mode, 0, sizeof(*mode));
+
+	mode->tag = LB_TAG_BOOT_MODE;
+	mode->size = sizeof(*mode);
+	mode->boot_mode = get_boot_mode();
+}
+
+bool mainboard_needs_pcie_init(void)
+{
+	/* Skip PCIe initialization if boot mode is "low-battery" or "off-mode charging"*/
+	if (is_low_power_boot_with_charger())
+		return false;
+
+	return true;
+}
+
+static void display_startup(void)
+{
+	if (!display_init_required() || (CONFIG(VBOOT_LID_SWITCH) && !get_lid_switch())) {
+		printk(BIOS_INFO, "Skipping display init.\n");
+		return;
+	}
+
+	/* Initialize RPMh subsystem and display power rails */
+	if (display_rpmh_init() != CB_SUCCESS)
+		return;
+
+	enable_mdss_clk();
+}
+
+static void trigger_critical_battery_shutdown(void)
+{
+	printk(BIOS_WARNING, "Critical battery level detected without charger! Shutting down.\n");
+
+	if (!CONFIG(EC_GOOGLE_CHROMEEC))
+		return;
+
+	platform_handle_emergency_low_battery();
+
+	google_chromeec_ap_poweroff();
+}
+
+/*
+ * Handle charging and UI states for low-power or off-mode boot scenarios.
+ * This function handles the transitions needed when the device is powered
+ * solely to show a charging status rather than a full OS boot.
+ */
+static void handle_low_power_charging_boot(void)
+{
+	/* TODO: enable fast charging */
+	enable_slow_battery_charging();
+
+	/*
+	 * Disable the lightbar for Low-Battery or Off-Mode charging sequences.
+	 * This maintains visual consistency between the built-in display
+	 * indicators and the external lightbar.
+	 */
+	if (CONFIG(EC_GOOGLE_CHROMEEC_LED_CONTROL))
+		google_chromeec_lightbar_off();
+
+	/* Boot to charging applet; if this fails, the applet should trigger a reset */
+	launch_charger_applet();
+}
+
+static void mainboard_init(struct device *dev)
+{
+	configure_parallel_charging();
+	configure_debug_access_port();
+
+	display_startup();
+
+	/*
+	 * Low-battery boot indicator is done. Therefore, power off if battery
+	 * is critical and not charging
+	 */
+	if (get_boot_mode() == LB_BOOT_MODE_LOW_BATTERY)
+		trigger_critical_battery_shutdown();
+
+	/* ADSP I2C (Charger/Fuel gauge) */
+	qupv3_se_fw_load_and_init(QUPV3_2_SE4, SE_PROTOCOL_I2C, MIXED);
+
+	gpi_firmware_load(QUP_0_GSI_BASE);
+	gpi_firmware_load(QUP_1_GSI_BASE);
+	gpi_firmware_load(QUP_2_GSI_BASE);
+
+	configure_parallel_charging_late();
+
+	/* Skip mainboard initialization if boot mode is "low-battery" or "off-mode charging" */
+	if (is_low_power_boot_with_charger()) {
+		handle_low_power_charging_boot();
+		halt();
+	}
+
+	/*
+	 * Load console UART QUP firmware.
+	 * This is required even if coreboot's serial output is disabled.
+	 */
+	if (!CONFIG(CONSOLE_SERIAL))
+		qupv3_se_fw_load_and_init(QUPV3_2_SE5, SE_PROTOCOL_UART, FIFO);
+
+	qupv3_se_fw_load_and_init(QUPV3_1_SE0, SE_PROTOCOL_I2C, MIXED); /* Touch I2C */
+	qupv3_se_fw_load_and_init(QUPV3_1_SE6, SE_PROTOCOL_UART, FIFO); /* BT UART */
+	qupv3_se_fw_load_and_init(QUPV3_0_SE0, SE_PROTOCOL_I2C, MIXED); /* Trackpad I2C */
+
+	if (CONFIG(MAINBOARD_HAS_PS8820_RETIMER)) {
+		i2c_init(QUPV3_0_SE3, I2C_SPEED_FAST); /* USB-C0 Re-Timer I2C */
+		i2c_init(QUPV3_0_SE7, I2C_SPEED_FAST); /* USB-C1 Re-Timer I2C */
+	} else {
+		qupv3_se_fw_load_and_init(QUPV3_0_SE3, SE_PROTOCOL_I2C, MIXED); /* USB-C0 Re-Timer I2C */
+		qupv3_se_fw_load_and_init(QUPV3_0_SE7, SE_PROTOCOL_I2C, MIXED); /* USB-C1 Re-Timer I2C */
+	}
+
+	if (!CONFIG(MAINBOARD_NO_USB_A_PORT))
+		qupv3_se_fw_load_and_init(QUPV3_0_SE1, SE_PROTOCOL_I2C, MIXED); /* USB-A retimer */
+	qupv3_se_fw_load_and_init(QUPV3_0_SE5, SE_PROTOCOL_I2C, MIXED); /* eUSB repeater */
+	if (CONFIG(MAINBOARD_HAS_FINGERPRINT_VIA_SPI))
+		qupv3_se_fw_load_and_init(QUPV3_2_SE2, SE_PROTOCOL_SPI, MIXED); /* Fingerprint SPI */
+
+	/* Enable touchpad power */
+	if (CONFIG_MAINBOARD_GPIO_PIN_FOR_TOUCHPAD_POWER)
+		gpio_output(GPIO_TP_POWER_EN, 1);
+
+	/*
+	 * Deassert FPMCU reset. Power applied in romstage
+	 * has now stabilized.
+	 */
+	if (CONFIG(MAINBOARD_HAS_FINGERPRINT))
+		gpio_output(GPIO_FP_RST_L, 1);
+
+	/* Setup USB related initial config */
+	setup_usb();
+
+	/* Setup audio related initial config */
+	setup_audio();
+}
+
+static void mainboard_enable(struct device *dev)
+{
+	dev->ops->init = &mainboard_init;
+}
+
+struct chip_operations mainboard_ops = {
+	.enable_dev = mainboard_enable,
+};
