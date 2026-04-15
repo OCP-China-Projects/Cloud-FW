@@ -1,0 +1,215 @@
+From 32ae8a13a38bcd02374a3a6591943d46fa3fd375 Mon Sep 17 00:00:00 2001
+From: zengws2 <zengws2@lenovo.com>
+Date: Wed, 15 Apr 2026 17:03:14 +0800
+Subject: [PATCH] RISC-V ACPI and goldfish RTC changes
+
+---
+ Documentation/arch/riscv/boot.rst |  8 ++++
+ arch/riscv/include/asm/acpi.h     | 10 +++++
+ arch/riscv/kernel/acpi.c          | 65 +++++++++++++++++++++++++++++--
+ drivers/rtc/rtc-goldfish.c        | 38 ++++++++++++++----
+ 4 files changed, 109 insertions(+), 12 deletions(-)
+
+diff --git a/Documentation/arch/riscv/boot.rst b/Documentation/arch/riscv/boot.rst
+index 6077b587a..65feb0fe2 100644
+--- a/Documentation/arch/riscv/boot.rst
++++ b/Documentation/arch/riscv/boot.rst
+@@ -60,6 +60,14 @@ The ACPI tables are passed to the kernel using the EFI configuration table. In
+ this case, a tiny devicetree is still created by the EFI stub. Please refer to
+ "EFI stub and devicetree" section below for details about this devicetree.
+ 
++//zengws2_add
++On non-UEFI direct boot paths, such as a FIT image loaded by firmware, Linux
++also accepts a ``linux,acpi-rsdp`` property under ``/chosen`` that contains the
++physical address of the RSDP. This is a Linux-specific handoff for firmware
++that cannot provide a UEFI system table. When present, it enables the ACPI
++core to locate the XSDT without EFI.
++//zengws2_add
++
+ Kernel entry
+ ------------
+ 
+diff --git a/arch/riscv/include/asm/acpi.h b/arch/riscv/include/asm/acpi.h
+index 6e1369512..220e484a3 100644
+--- a/arch/riscv/include/asm/acpi.h
++++ b/arch/riscv/include/asm/acpi.h
+@@ -59,6 +59,16 @@ static inline bool acpi_has_cpu_in_madt(void)
+ 
+ static inline void arch_fix_phys_package_id(int num, u32 slot) { }
+ 
++//zengws2_add
++#define ACPI_HAVE_ARCH_GET_ROOT_POINTER
++u64 riscv_acpi_get_root_pointer(void);
++
++static inline u64 acpi_arch_get_root_pointer(void)
++{
++	return riscv_acpi_get_root_pointer();
++}
++//zengws2_add
++
+ void acpi_init_rintc_map(void);
+ struct acpi_madt_rintc *acpi_cpu_get_madt_rintc(int cpu);
+ static inline u32 get_acpi_id_for_cpu(int cpu)
+diff --git a/arch/riscv/kernel/acpi.c b/arch/riscv/kernel/acpi.c
+index 71698ee11..99dfd4c13 100644
+--- a/arch/riscv/kernel/acpi.c
++++ b/arch/riscv/kernel/acpi.c
+@@ -21,6 +21,10 @@
+ #include <linux/of_fdt.h>
+ #include <linux/pci.h>
+ #include <linux/serial_core.h>
++//zengws2_add
++#include <linux/libfdt.h> 
++#include <linux/unaligned.h>
++//zengws2_add
+ 
+ int acpi_noirq = 1;		/* skip ACPI IRQ initialization */
+ int acpi_disabled = 1;
+@@ -35,6 +39,51 @@ static bool param_acpi_force __initdata;
+ 
+ static struct acpi_madt_rintc cpu_madt_rintc[NR_CPUS];
+ 
++//zengws2_add
++static u64 acpi_root_pointer;
++static bool acpi_root_pointer_valid;
++u64 riscv_acpi_get_root_pointer(void)
++{
++	const void *prop;
++	int chosen_node, len;
++
++	if (acpi_root_pointer_valid)
++		return acpi_root_pointer;
++
++	if (!initial_boot_params)
++		return 0;
++
++	chosen_node = fdt_path_offset(initial_boot_params, "/chosen");
++	if (chosen_node < 0)
++		return 0;
++
++	prop = fdt_getprop(initial_boot_params, chosen_node,
++		"linux,acpi-rsdp", &len);
++	if (!prop)
++		return 0;
++
++	if (len == sizeof(fdt32_t))
++		acpi_root_pointer = fdt32_to_cpu(*(__be32 *)prop);
++	else if (len == sizeof(fdt64_t))
++		acpi_root_pointer = fdt64_to_cpu(__get_unaligned_t(fdt64_t, prop));
++	else {
++		pr_warn("Invalid /chosen/linux,acpi-rsdp size %d\n", len);
++		return 0;
++	}
++
++	if (!acpi_root_pointer) {
++		pr_warn("Ignoring zero RSDP address in /chosen/linux,acpi-rsdp\n");
++		return 0;
++	}
++
++	acpi_root_pointer_valid = true;
++	pr_info("Using RSDP address 0x%llx from /chosen/linux,acpi-rsdp\n",
++		(unsigned long long)acpi_root_pointer);
++
++	return acpi_root_pointer;
++}
++//zengws2_add
++
+ static int __init parse_acpi(char *arg)
+ {
+ 	if (!arg)
+@@ -133,7 +182,8 @@ void __init acpi_boot_table_init(void)
+ 	 */
+ 	if (param_acpi_off ||
+ 	    (!param_acpi_on && !param_acpi_force &&
+-	     efi.acpi20 == EFI_INVALID_TABLE_ADDR))
++	     efi.acpi20 == EFI_INVALID_TABLE_ADDR &&
++		!riscv_acpi_get_root_pointer()))	//zengws2_add
+ 		goto done;
+ 
+ 	/*
+@@ -228,9 +278,16 @@ void __iomem *acpi_os_ioremap(acpi_physical_address phys, acpi_size size)
+ {
+ 	efi_memory_desc_t *md, *region = NULL;
+ 	pgprot_t prot;
+-
+-	if (WARN_ON_ONCE(!efi_enabled(EFI_MEMMAP)))
+-		return NULL;
++	//zengws2_add
++	// if (WARN_ON_ONCE(!efi_enabled(EFI_MEMMAP)))
++	// 	return NULL;
++
++	if (!efi_enabled(EFI_MEMMAP)) {
++		if (memblock_is_memory(phys))
++			return ioremap_prot(phys, size, PAGE_KERNEL);
++		return ioremap(phys, size);
++	}
++	//zengws2_add
+ 
+ 	for_each_efi_memory_desc(md) {
+ 		u64 end = md->phys_addr + (md->num_pages << EFI_PAGE_SHIFT);
+diff --git a/drivers/rtc/rtc-goldfish.c b/drivers/rtc/rtc-goldfish.c
+index 53ec7173c..ced19e9f3 100644
+--- a/drivers/rtc/rtc-goldfish.c
++++ b/drivers/rtc/rtc-goldfish.c
+@@ -153,6 +153,13 @@ static const struct rtc_class_ops goldfish_rtc_ops = {
+ 	.alarm_irq_enable = goldfish_rtc_alarm_irq_enable
+ };
+ 
++//zengws2_add
++static const struct rtc_class_ops goldfish_rtc_ops_noirq = {
++	.read_time	= goldfish_rtc_read_time,
++	.set_time	= goldfish_rtc_set_time,
++};
++//zengws2_add
++
+ static int goldfish_rtc_probe(struct platform_device *pdev)
+ {
+ 	struct goldfish_rtc *rtcdrv;
+@@ -168,21 +175,36 @@ static int goldfish_rtc_probe(struct platform_device *pdev)
+ 		return PTR_ERR(rtcdrv->base);
+ 
+ 	rtcdrv->irq = platform_get_irq(pdev, 0);
+-	if (rtcdrv->irq < 0)
+-		return -ENODEV;
++	// if (rtcdrv->irq < 0) //zengws2_add
++	// 	return -ENODEV;
+ 
+ 	rtcdrv->rtc = devm_rtc_allocate_device(&pdev->dev);
+ 	if (IS_ERR(rtcdrv->rtc))
+ 		return PTR_ERR(rtcdrv->rtc);
+ 
+-	rtcdrv->rtc->ops = &goldfish_rtc_ops;
++	// rtcdrv->rtc->ops = &goldfish_rtc_ops;	//zengws2_add
+ 	rtcdrv->rtc->range_max = U64_MAX / NSEC_PER_SEC;
+ 
+-	err = devm_request_irq(&pdev->dev, rtcdrv->irq,
+-			       goldfish_rtc_interrupt,
+-			       0, pdev->name, rtcdrv);
+-	if (err)
+-		return err;
++	//zengws2_add
++	// err = devm_request_irq(&pdev->dev, rtcdrv->irq,
++	// 		       goldfish_rtc_interrupt,
++	// 		       0, pdev->name, rtcdrv);
++	// if (err)
++	// 	return err;
++
++	if (rtcdrv->irq < 0) {
++		dev_warn(&pdev->dev, "no IRQ, alarm disabled\n");
++		rtcdrv->rtc->ops = &goldfish_rtc_ops_noirq;
++		clear_bit(RTC_FEATURE_ALARM, rtcdrv->rtc->features);
++	} else {
++		rtcdrv->rtc->ops = &goldfish_rtc_ops;
++		err = devm_request_irq(&pdev->dev, rtcdrv->irq,
++						goldfish_rtc_interrupt,
++						0, pdev->name, rtcdrv);
++		if (err)
++			return err;
++	}
++	//zengws2_add
+ 
+ 	return devm_rtc_register_device(rtcdrv->rtc);
+ }
+-- 
+2.53.0
+
