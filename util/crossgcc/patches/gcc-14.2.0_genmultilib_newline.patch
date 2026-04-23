@@ -1,0 +1,29 @@
+From c7b3b6d647c5ba81ea21861f962fbe4800191ab5 Mon Sep 17 00:00:00 2001
+From: zengws2 <zengws2@lenovo.com>
+Date: Thu, 23 Apr 2026 14:06:16 +0800
+Subject: [PATCH] Solving the issue where the gcc compiler toolchain for
+ coreboot in the latest version of Ubuntu can contain embedded  newlines that
+ make  fail to match reuse-source combos reliably.
+
+---
+ gcc/genmultilib | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/gcc/genmultilib b/gcc/genmultilib
+index 85b241cd7..a7160c3b6 100644
+--- a/gcc/genmultilib
++++ b/gcc/genmultilib
+@@ -488,7 +488,8 @@ for rrule in ${multilib_reuse}; do
+   # multilib from.  If the combination in the left part of reuse rule isn't
+   # in this variable, it means no multilib will be built for current reuse
+   # rule.  Thus the reuse purpose specified by current rule is meaningless.
+-  if expr "${combinations} " : ".*/${combo}/.*" > /dev/null; then
++  combinations_flat=`printf '%s' "${combinations}" | tr '\n' ' '`
++  if expr "${combinations_flat} " : ".*/${combo}/.*" > /dev/null; then
+     if echo "/${copts}/" | grep -E "${options_re}" > /dev/null; then
+       combo="/${combo}/"
+       dirout=`${CONFIG_SHELL-/bin/sh} ./tmpmultilib3 "${combo}" "${todirnames}" "${toosdirnames}" "${enable_multilib}"`
+-- 
+2.51.0
+
+
